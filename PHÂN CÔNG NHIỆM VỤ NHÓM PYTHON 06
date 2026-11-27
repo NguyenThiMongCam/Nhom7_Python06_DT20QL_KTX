@@ -2,24 +2,49 @@
 PHÂN CÔNG NHIỆM VỤ NHÓM 7 PYTHON_06
 Tên dự án: DT20QL_KTX - Đề tài 20 ứng dụng quản lý ký túc xá
 
-1. Nhóm trưởng:Nguyễn Thị Mộng Cầm
+1. Nhóm trưởng:Nguyễn Thị Mộng Cầm - nhánh mcam
 
 Quản lý repository GitHub.
-Phân công và kiểm tra tiến độ.
+
 Tổng hợp các file Python.
+ - thiết lập trang init.py
+ - thiết lập trang main.py
+ - thiết lập trang base.py
+ - thiết lập trang dashboard.py
+ - thiết lập trang sidebar.py
+ - thiết lập trang uikit.py
+ - thiết lập trang student_home.py
+ - thiết lập trang dichvu.py
+-Tổng số sinh viên
+-Tổng số phòng
+-Doanh thu hàng tháng 
 
-2. Thành viên 2:Trần Vũ Luân 
+2. Thành viên 2:Trần Vũ Luân - nhánh vluan 
 
-Viết class theo đề bài được giao.
+
 Kiểm thử chương trình.
+ - thiết lập trang sinhvien.py
+ - thiết lập trang xlsx.py
+ - thiết lập trang nhanvien.py
+ - thiết lập trang model.py
+- Quản lí sinh viên
+- Thêm sữa xóa thông tin sinh viên 
 
-3. Thành viên 3:Nguyễn Thị Ngọc Anh
+3. Thành viên 3:Nguyễn Thị Ngọc Anh - nhánh nanh
 
-Viết class theo đề bài được giao.
+
 Kiểm thử chương trình.
+ - thiết lập trang hoadon.py
+ - thiết lập trang hopdong.py
+ - thiết lập trang icon.py
+-Theo dõi công nợ 
+-Quản lý hợp đồng
+4. Thành viên 4:Võ Nguyễn Thanh Ngân -nhánh tngan
 
-4. Thành viên 4:Võ Nguyễn Thanh Ngân 
-
-Viết class theo đề bài được giao.
 Kiểm thử chương trình.
+ - thiết lập trang phong.py
+ - thiết lập trang thongke.py
+- thiết lập trang login.py
+-Đăng ký phòng
+-Quản lí ,thu tiền phòng 
 
