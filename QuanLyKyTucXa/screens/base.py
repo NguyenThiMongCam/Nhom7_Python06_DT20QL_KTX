@@ -4,6 +4,8 @@ import tkinter as tk
 from datetime import datetime
 from tkinter import messagebox, ttk
 
+from screens.datepicker import attach_date, date_options, is_date_field
+
 FONT_TITLE = ("Segoe UI", 15, "bold")
 
 
@@ -73,6 +75,8 @@ def form_dialog(parent, title, fields, values=None):
             w = ttk.Entry(win, width=37, show="*" if kind == "password" else "")
             v = values.get(key)
             w.insert(0, "" if v is None else str(v))
+            if kind == "entry" and is_date_field(key, label):         # ô ngày: bấm vào để hiện lịch chọn
+                attach_date(w, **date_options(key, label))
         w.grid(row=i, column=1, padx=12, pady=6)
         widgets[key] = w
 
@@ -105,10 +109,8 @@ class CrudScreen(ttk.Frame):
         top.pack(fill="x", padx=12, pady=(10, 4))
         ttk.Label(top, text=self.title, font=FONT_TITLE).pack(side="left")
         self.kw = tk.StringVar()
-        e = ttk.Entry(top, textvariable=self.kw, width=26)
-        e.pack(side="right")
-        e.bind("<Return>", lambda _e: self.refresh())
-        ttk.Button(top, text="🔍 Tìm", command=self.refresh).pack(side="right", padx=4)
+        from screens.sinhvien import SearchBox               # nhập trễ để tránh vòng lặp import
+        SearchBox(top, self.kw, "Tìm kiếm...", width=260).pack(side="right")
         bar = ttk.Frame(self)
         bar.pack(fill="x", padx=12, pady=4)
         if self.show_add:
@@ -122,6 +124,7 @@ class CrudScreen(ttk.Frame):
         self.table = Table(self, self.columns)
         self.table.pack(fill="both", expand=True, padx=12, pady=8)
         self.refresh()
+        self.kw.trace_add("write", lambda *_: self.refresh())
 
     def refresh(self):
         self.table.load(self.rows(self.kw.get().strip()))
