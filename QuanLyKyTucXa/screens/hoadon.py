@@ -6,17 +6,18 @@ import sqlite3
 import tempfile
 import tkinter as tk
 import webbrowser
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
 import database as db
 from screens import xlsx_io
+from screens.datepicker import attach_date
 from screens.base import error, money
 from screens.login import (BORDER, ERROR, FONT, INPUT_BORDER, MUTED, NAVY, PAGE_BG, PRIMARY, SEL_BG, TEXT, Field,
                            FlatButton, rounded_rect)
 from screens.modal import form_modal
-from screens.sinhvien import GREEN_BG, GREEN_FG, LINE, Card, DataTable, IconButton, SearchBox, fold
+from screens.sinhvien import GREEN_BG, GREEN_FG, LINE, Card, DataTable, IconButton, fold, match, page_header
 
 HAN_NOP_NGAY = 10                     # hạn thanh toán: ngày 10 của tháng kế tiếp
 HINH_THUC = ["Tiền mặt", "Chuyển khoản", "Ví điện tử"]
@@ -224,6 +225,7 @@ th{{background:#F1F5FC}} .r{{text-align:right}} .t td{{font-weight:700;backgroun
 class InvoiceTable(DataTable):
     """Bảng hóa đơn: tên sinh viên (+n người), huy hiệu trạng thái, cột Thao tác gồm nút 'Xem' và menu '···'."""
     bold_keys, navy_keys = ("MaHD", "SoTien"), ("MaHD",)
+    SORT_ALIAS = {"SV": "SVTen", "Tinh": "TinhText"}
     XEM_W, MORE_W = 54, 30
 
     def __init__(self, master, on_select, on_open, on_menu):
@@ -541,14 +543,8 @@ class HoaDonScreen(tk.Frame):
     # ---- dựng giao diện
     def _build(self):
         pad = dict(padx=40)
-        head = tk.Frame(self, bg=PAGE_BG)
-        head.pack(fill="x", pady=(30, 0), **pad)
-        box = tk.Frame(head, bg=PAGE_BG)
-        box.pack(side="left")
-        tk.Label(box, text="Quản lý hóa đơn", bg=PAGE_BG, fg=NAVY, font=(FONT, 20, "bold")).pack(anchor="w")
-        tk.Label(box, text="Theo dõi, quản lý và xuất hóa đơn cho sinh viên", bg=PAGE_BG, fg=MUTED,
-                 font=(FONT, 10)).pack(anchor="w")
-        SearchBox(head, self.kw, "Tìm theo mã hóa đơn, tên sinh viên, phòng...").pack(side="right", anchor="n")
+        page_header(self, "Quản lý hóa đơn", "Theo dõi, quản lý và xuất hóa đơn cho sinh viên", self.kw,
+                    "Tìm theo mã hóa đơn, tên sinh viên, phòng...")
 
         # --- 4 thẻ thống kê
         self.stats = tk.Frame(self, bg=PAGE_BG)
@@ -578,11 +574,21 @@ class HoaDonScreen(tk.Frame):
         line.pack()
         self.f_from, self.f_to = Field(line, placeholder="dd/mm/yyyy"), Field(line, placeholder="dd/mm/yyyy")
         for i, f in enumerate((self.f_from, self.f_to)):
-            f.entry.config(width=11)
+            f.entry.config(width=13)
+            attach_date(f, on_change=self.on_search)           # chọn ngày trên lịch là lọc luôn
             f.pack(side="left")
             f.entry.bind("<Return>", lambda _e: (self.on_search(), "break")[1])
             if i == 0:
                 tk.Label(line, text="  →  ", bg="white", fg=MUTED, font=(FONT, 11)).pack(side="left")
+        quick = tk.Frame(g, bg="white")
+        quick.pack(anchor="w", pady=(4, 0))
+        for text, preset in (("Hôm nay", "today"), ("7 ngày qua", "week"), ("Tháng này", "month"),
+                             ("Tháng trước", "last")):
+            lb = tk.Label(quick, text=text, bg="white", fg=PRIMARY, font=(FONT, 9), cursor="hand2")
+            lb.pack(side="left", padx=(0, 10))
+            lb.bind("<Button-1>", lambda _e, p=preset: self._quick_range(p))
+            lb.bind("<Enter>", lambda _e, w=lb: w.config(font=(FONT, 9, "underline")))
+            lb.bind("<Leave>", lambda _e, w=lb: w.config(font=(FONT, 9)))
         for title, var, values in (("Trạng thái", self.status_var, STATUS_FILTERS),
                                    ("Loại hóa đơn", self.type_var, TYPE_FILTERS)):
             g = group(title)
@@ -592,7 +598,7 @@ class HoaDonScreen(tk.Frame):
             cb.bind("<<ComboboxSelected>>", lambda _e, c=cb: (c.selection_clear(), self._filters_changed()))
         btns = tk.Frame(row, bg="white")
         btns.pack(side="right", anchor="s", pady=(0, 14))
-        IconButton(btns, "Tìm kiếm", "search", self.on_search, "primary").pack(side="left", padx=(0, 10))
+        IconButton(btns, "Lọc", "search", self.on_search, "primary").pack(side="left", padx=(0, 10))
         IconButton(btns, "Làm mới", "refresh", self.on_reset, "outline").pack(side="left")
 
         # --- thanh công cụ
@@ -619,6 +625,7 @@ class HoaDonScreen(tk.Frame):
         self.pager.pack(side="right")
         self.table = InvoiceTable(card.inner, self._on_pick, self.on_detail, self._row_menu)
         self.table.pack(fill="both", expand=True)
+        self.table.on_sort = lambda: (setattr(self, "page_no", 1), self.apply())   # đổi cách sắp xếp -> về trang 1
 
     def _stat(self, col, icon, title, color, tint):
         c = Card(self.stats)
@@ -692,6 +699,22 @@ class HoaDonScreen(tk.Frame):
         self.range, self.page_no = (d1, d2), 1
         self.apply()
 
+    def _quick_range(self, preset):
+        """Điền nhanh khoảng ngày (Hôm nay / 7 ngày qua / Tháng này / Tháng trước) rồi lọc luôn."""
+        today = date.today()
+        if preset == "today":
+            d1 = d2 = today
+        elif preset == "week":
+            d1, d2 = today - timedelta(days=6), today
+        elif preset == "month":
+            d1, d2 = today.replace(day=1), today
+        else:
+            d2 = today.replace(day=1) - timedelta(days=1)
+            d1 = d2.replace(day=1)
+        self.f_from.set(d1.strftime("%d/%m/%Y"))
+        self.f_to.set(d2.strftime("%d/%m/%Y"))
+        self.on_search()
+
     def on_reset(self):
         self.f_from.clear()
         self.f_to.clear()
@@ -712,9 +735,10 @@ class HoaDonScreen(tk.Frame):
         self.v_paid.config(text=str(len(paid)))
         self.v_unpaid.config(text=str(len(base) - len(paid)))
         self.v_revenue.config(text=f"{money(sum(r['DaThu'] for r in base))}đ")
-        kw, typ = fold(self.kw.get().strip()), self.type_var.get()
+        kw, typ = self.kw.get(), self.type_var.get()
         self.shown = [r for r in base if (self.filter == "Tất cả" or r["Tinh"] == self.filter)
-                      and (typ == "Tất cả" or r["LoaiPhi"] == typ) and (not kw or kw in r["_hay"])]
+                      and (typ == "Tất cả" or r["LoaiPhi"] == typ) and match(kw, r["_hay"])]
+        self.shown = self.table.sorted_rows(self.shown)                  # sắp xếp trên TOÀN BỘ danh sách, rồi mới chia trang
         pages = max(1, math.ceil(len(self.shown) / PAGE_SIZE))
         if self.sel is not None:                                         # giữ trang chứa hóa đơn đang chọn (vd. vừa lập)
             idx = next((i for i, r in enumerate(self.shown) if r["MaHDon"] == self.sel), None)
