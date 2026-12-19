@@ -714,3 +714,4 @@ class ThongKeScreen(tk.Frame):
             return error(f"Không tạo được file: {ex}")
         if not webbrowser.open("file://" + path.replace("\\", "/")):
             messagebox.showinfo("Xuất báo cáo", f"Hãy mở file này bằng trình duyệt rồi chọn In → Lưu thành PDF:\n{path}")
+            #thongke
