@@ -1,13 +1,3 @@
-"""Trang Nhân viên (chỉ quản lý/admin thấy) - giao diện theo mẫu thiết kế.
-
-Dữ liệu dùng chung với các trang khác:
-  * Chức vụ   -> quyết định quyền đăng nhập ("Quản lý" = admin; các chức vụ khác = nhân viên).
-  * Trạng thái "Tạm khóa" -> tài khoản không đăng nhập được (màn hình đăng nhập báo rõ lý do).
-  * Phòng phụ trách -> cột Phong.MaNV: trang Phòng hiển thị cột "Phụ trách" và cho chọn lại nhân viên phụ trách,
-    nên sửa ở trang nào thì trang kia cũng đổi theo.
-Tính năng: tìm kiếm tức thì (không dấu cũng tìm được, tìm cả tên phòng), chọn số bản ghi / phân trang,
-tick chọn nhiều dòng để xóa, ảnh đại diện (PNG/GIF; JPG nếu máy có Pillow), xuất Excel, xuất PDF (qua trình duyệt).
-"""
 import html
 import math
 import os
@@ -26,7 +16,7 @@ from screens import xlsx_io
 from screens.base import error
 from screens.login import (BORDER, ERROR, FONT, INPUT_BORDER, MUTED, NAVY, PAGE_BG, PLACEHOLDER, PRIMARY, SEL_BG, TEXT,
                            FlatButton, rounded_rect)
-from screens.sinhvien import GREEN_BG, GREEN_FG, LINE, Card, DataTable, IconButton, SearchBox, draw_icon, fold
+from screens.sinhvien import GREEN_BG, GREEN_FG, LINE, Card, DataTable, IconButton, draw_icon, fold, match, page_header
 
 ACTIVE, LOCKED = "Đang hoạt động", "Tạm khóa"
 ORANGE_FG, ORANGE_BG = "#A8590B", "#FDEBD3"
@@ -173,7 +163,7 @@ class StaffTable(DataTable):
         self.head.bind("<Button-1>", self._head_click)
 
     def load(self, rows):
-        self.rows = list(rows)
+        self.rows = list(rows)                  # đã được sắp xếp trước khi chia trang (xem apply của trang)
         self._draw()
 
     def _layout(self, width):                # cửa sổ hẹp thì thu nhỏ đều các cột thay vì bị cắt
@@ -215,10 +205,13 @@ class StaffTable(DataTable):
         n = sum(1 for i in ids if i in self.checked)
         self._check(h, 29, self.HEAD_H / 2, 0 if n == 0 else (1 if n == len(ids) else 2))
         for (key, x, cw), col in zip(cols, self.columns):
+            color = PRIMARY if key == self.sort_key else "#3B4A6B"
             if key in CENTER:
-                h.create_text(x + cw / 2, self.HEAD_H / 2, text=col[1], font=self.f_bold, fill="#3B4A6B")
+                h.create_text(x + cw / 2, self.HEAD_H / 2, text=col[1], font=self.f_bold, fill=color)
+                self._sort_mark(key, x + cw / 2 + self.f_bold.measure(col[1]) / 2 + 6, self.HEAD_H / 2)
             else:
-                h.create_text(x + 12, self.HEAD_H / 2, text=col[1], anchor="w", font=self.f_bold, fill="#3B4A6B")
+                h.create_text(x + 12, self.HEAD_H / 2, text=col[1], anchor="w", font=self.f_bold, fill=color)
+                self._sort_mark(key, x + 12 + self.f_bold.measure(col[1]) + 6, self.HEAD_H / 2)
         h.create_line(0, self.HEAD_H - 1, w + 2000, self.HEAD_H - 1, fill=LINE)
         if not self.rows:
             b.create_text(w / 2, 70, text="Không có nhân viên phù hợp.", fill=MUTED, font=self.f_norm)
@@ -282,6 +275,8 @@ class StaffTable(DataTable):
     def _head_click(self, e):
         if e.x < self.RADIO_W:
             self.h["toggle_all"]()
+        else:
+            self._head_sort(e)                  # bấm tiêu đề cột: sắp xếp
 
 
 # ====================================================================== hộp thoại thêm / sửa
@@ -560,18 +555,14 @@ class NhanVienScreen(tk.Frame):
 
     # ---- dựng giao diện
     def _build(self):
-        head = tk.Frame(self, bg=PAGE_BG)
-        head.pack(fill="x", padx=40, pady=(30, 0))
-        box = tk.Frame(head, bg=PAGE_BG)
-        box.pack(side="left")
-        tk.Label(box, text="Quản lý nhân viên", bg=PAGE_BG, fg=NAVY, font=(FONT, 20, "bold")).pack(anchor="w")
-        tk.Label(box, text="Quản lý thông tin nhân viên và phân quyền hệ thống", bg=PAGE_BG, fg=MUTED,
-                 font=(FONT, 10)).pack(anchor="w")
-        IconButton(head, "Thêm nhân viên", "plus", self.on_add, "primary").pack(side="right", anchor="n", padx=(12, 0))
-        SearchBox(head, self.kw, "Tìm theo tên, chức vụ, email, phòng...", width=330).pack(side="right", anchor="n")
+        page_header(self, "Quản lý nhân viên", "Quản lý thông tin nhân viên và phân quyền hệ thống", self.kw,
+                    "Tìm theo tên, chức vụ, email, phòng...")
+        bar = tk.Frame(self, bg=PAGE_BG)
+        bar.pack(fill="x", padx=40, pady=(16, 0))
+        IconButton(bar, "Thêm nhân viên", "plus", self.on_add, "primary").pack(side="left")
 
         cards = tk.Frame(self, bg=PAGE_BG)
-        cards.pack(fill="x", padx=40, pady=(18, 16))
+        cards.pack(fill="x", padx=40, pady=(14, 14))
         self.vals, self.pills = {}, {}
         for i, (kind, icon, title) in enumerate((("total", "people", "Tổng nhân viên"), ("mgr", "case", "Quản lý"),
                                                  ("staff", "gear", "Nhân viên"), ("active", "mail", "Đang hoạt động"))):
@@ -617,6 +608,7 @@ class NhanVienScreen(tk.Frame):
         self.table = StaffTable(inner, {"toggle": self._toggle, "toggle_all": self._toggle_all,
                                         "edit": self.on_edit, "delete": self.on_delete})
         self.table.pack(fill="both", expand=True)
+        self.table.on_sort = lambda: (setattr(self, "page", 1), self.apply())
 
     # ---- dữ liệu / bộ lọc / phân trang
     def refresh(self):
@@ -640,8 +632,8 @@ class NhanVienScreen(tk.Frame):
         self.apply()
 
     def apply(self):
-        kw = fold(self.kw.get().strip())
-        self.shown = [r for r in self.rows if not kw or kw in r["_hay"]]
+        kw = self.kw.get()
+        self.shown = self.table.sorted_rows([r for r in self.rows if match(kw, r["_hay"])])
         total = len(self.shown)
         pages = max(1, math.ceil(total / self.size))
         self.page = min(max(self.page, 1), pages)
