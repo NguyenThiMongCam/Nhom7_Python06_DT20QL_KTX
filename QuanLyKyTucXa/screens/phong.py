@@ -1,4 +1,5 @@
 
+import re
 import sqlite3
 import tkinter as tk
 from math import ceil
@@ -6,21 +7,22 @@ from tkinter import messagebox, ttk
 from tkinter import font as tkfont
 
 import database as db
-from screens.base import error, money, pick_id
-from screens.login import (BORDER, FONT, INPUT_BORDER, MUTED, NAVY, PAGE_BG, PRIMARY, SEL_BG, TEXT, FlatButton,
-                           rounded_rect)
+from screens.base import CrudScreen, error, form_dialog, money, pick_id
+from screens.login import BORDER, FONT, MUTED, NAVY, PAGE_BG, PRIMARY, SEL_BG, TEXT, rounded_rect
 from screens.modal import form_modal
-from screens.sinhvien import (GREEN_FG, LINE, Card, Chip, DataTable, IconButton, SearchBox, fold)
+from screens.sinhvien import (GREEN_FG, LINE, Card, Chip, DataTable, IconButton, SearchBox, fold, match,
+                              page_header)
 
 STATUS_STYLE = {"Còn chỗ": ("#0E7A3B", "#E4F6EA"), "Trống": ("#1D4F9F", "#DCE9FB"),
                 "Đầy": ("#B42318", "#FDE8E8"), "Bảo trì": ("#8A5A00", "#FFF0D0")}
 FILTERS = ["Tất cả", "Còn chỗ", "Trống", "Đầy", "Bảo trì"]
 ALL_FLOORS = "Tất cả các tầng"
+ALL_BUILDINGS = "Tất cả các tòa"
 TRACK, BAR_OK, BAR_FULL = "#D9E1F0", "#1E9E4A", "#C0392B"
 MAINT_FG = STATUS_STYLE["Bảo trì"][0]
 
 # cột bảng: (khóa, tiêu đề, rộng tối thiểu, tỉ lệ giãn)
-ROOM_COLS = [("MaPhong", "Mã", 50, 0.4), ("TenPhong", "Tên phòng", 90, 0.9), ("TenLoai", "Loại phòng", 120, 1.3),
+ROOM_COLS = [("MaPhong", "Mã", 50, 0.4), ("ToaNha", "Tòa nhà", 90, 0.9), ("TenPhong", "Tên phòng", 90, 0.9), ("TenLoai", "Loại phòng", 120, 1.3),
              ("Tang", "Tầng", 56, 0.4), ("SoGiuong", "Số giường", 76, 0.6), ("DangO", "Đang ở", 150, 1.3),
              ("Gia", "Giá/người/tháng", 120, 1.1), ("TinhTrang", "Trạng thái", 100, 0.9)]
 
@@ -33,12 +35,13 @@ def load_rooms():
                       "WHERE h.TrangThai='Đang thuê' ORDER BY h.MaHD"):
         people.setdefault(r["MaPhong"], []).append(r["HoTen"])
     out = []
+    db.ensure_toa_nha()
     for p in db.danh_sach_phong():
         d = dict(p)
+        d["ToaNha"] = d.get("ToaNha") or ""
         d["Gia"] = money(d["GiaThue"])
         d["Nguoi"] = people.get(d["MaPhong"], [])
-        d["_hay"] = fold(f"{d['TenPhong']} {d['TenLoai']} tang {d['Tang']} {d['TinhTrang']} "
-                         f"{' '.join(d['Nguoi'])} {d['NhanVienPT'] or ''}")
+        d["_hay"] = fold(f"{d['TenPhong']} {d['ToaNha']} {d['TenLoai']}")
         out.append(d)
     return out
 
@@ -61,221 +64,216 @@ def fit(text, maxw, font):
     return text + "…" if text else ""
 
 
-# ---------------------------------------------------------------------- loại phòng
-# cột bảng: (khóa, tiêu đề, rộng tối thiểu, tỉ lệ giãn)
-TYPE_COLS = [("MaLoai", "Mã", 56, 0.4), ("TenLoai", "Tên loại phòng", 170, 1.6), ("Giuong", "Số giường", 100, 0.8),
-             ("Gia", "Giá thuê (đ/người/tháng)", 190, 1.4), ("Dung", "Đang dùng", 110, 0.9)]
-MAX_BEDS, MAX_PRICE = 20, 50_000_000
-
-
+# ---------------------------------------------------------------------- loại phòng (hộp thoại theo mẫu)
 def load_types():
-    """Danh sách loại phòng + số phòng đang dùng (SoPhong) + chuỗi để tìm kiếm (_hay, không dấu)."""
+    """Loại phòng + số phòng đang dùng loại đó (DungN) + số người đang ở trong các phòng ấy (NguoiN)."""
     out = []
     for r in db.query("""SELECT l.MaLoai, l.TenLoai, l.SoGiuong, l.GiaThue,
-                                (SELECT COUNT(*) FROM Phong p WHERE p.MaLoai=l.MaLoai) AS SoPhong
+                                (SELECT COUNT(*) FROM Phong p WHERE p.MaLoai=l.MaLoai) AS DungN,
+                                (SELECT COUNT(*) FROM HopDong h JOIN Phong p ON p.MaPhong=h.MaPhong
+                                  WHERE p.MaLoai=l.MaLoai AND h.TrangThai='Đang thuê') AS NguoiN
                          FROM LoaiPhong l ORDER BY l.MaLoai"""):
         d = dict(r)
-        d["Giuong"] = f"{d['SoGiuong']} giường"
-        d["Gia"] = f"{money(d['GiaThue'])} đ"
-        d["Dung"] = f"{d['SoPhong']} phòng" if d["SoPhong"] else "Chưa dùng"
-        d["_hay"] = fold(f"{d['MaLoai']} {d['TenLoai']} {d['Giuong']} {d['GiaThue']} {d['Gia']}")
+        d["SoGiuongTxt"] = f"{d['SoGiuong']} giường"
+        d["Gia"] = money(d["GiaThue"]) + " đ"
+        d["DangDung"] = f"{d['DungN']} phòng"
+        d["_hay"] = fold(f"{d['MaLoai']} {d['TenLoai']} {d['SoGiuong']} {d['GiaThue']} {d['Gia']}")
         out.append(d)
     return out
 
 
+class TypeTable(DataTable):
+    """Bảng loại phòng: Mã | Tên loại phòng (đậm, xanh) | Số giường | Giá thuê | Đang dùng."""
+    bold_keys, navy_keys = ("TenLoai",), ("TenLoai",)
+    SORT_ALIAS = {"SoGiuongTxt": "SoGiuong", "Gia": "GiaThue", "DangDung": "DungN"}
+    ROW_H = 54
+
+    def __init__(self, master, on_select, on_open):
+        cols = [("MaLoai", "Mã", 50, 0.4), ("TenLoai", "Tên loại phòng", 150, 1.6),
+                ("SoGiuongTxt", "Số giường", 90, 1.0), ("Gia", "Giá thuê (đ/người/tháng)", 190, 1.6),
+                ("DangDung", "Đang dùng", 100, 1.0)]
+        super().__init__(master, on_select, on_open, cols, "MaLoai")
+
+
 class LoaiPhongDialog(tk.Toplevel):
-    """Hộp thoại quản lý loại phòng: tìm kiếm trực tiếp, Thêm / Sửa / Xóa. Cùng phong cách với các trang khác
-    (nút IconButton, bảng DataTable, ô SearchBox, biểu mẫu form_modal). show() trả về True nếu dữ liệu có thay đổi."""
-    W, H = 780, 610
+    """Hộp thoại "Loại phòng": Thêm / Sửa / Xóa, tìm kiếm tức thì, bấm đúp để sửa, nút Đóng."""
+    W, H = 860, 680
 
     def __init__(self, parent):
-        super().__init__(parent)
+        super().__init__(parent, bg=PAGE_BG)
         self.title("Loại phòng")
-        self.configure(bg=PAGE_BG)
         self.resizable(False, False)
         self.transient(parent.winfo_toplevel())
-        self.rows, self.shown, self.sel, self.changed = [], [], None, False
+        self.sel, self.rows, self.shown = None, [], []
         self.kw = tk.StringVar(master=self)
         self._build()
         self.refresh()
         self.kw.trace_add("write", lambda *_: self.apply())
         self.protocol("WM_DELETE_WINDOW", self.destroy)
         self.bind("<Escape>", lambda _e: self.destroy())
+        self._center(parent)
 
-    # ---- dựng giao diện
+    # ---- giao diện
     def _build(self):
-        head = tk.Frame(self, bg="white")                              # thanh tiêu đề giống các hộp thoại khác
+        head = tk.Frame(self, bg="white")                          # thanh tiêu đề trắng + nút ×
         head.pack(fill="x")
-        row = tk.Frame(head, bg="white")
-        row.pack(fill="x", padx=28, pady=(20, 16))
-        box = tk.Frame(row, bg="white")
-        box.pack(side="left")
-        tk.Label(box, text="Loại phòng", bg="white", fg=NAVY, font=(FONT, 17, "bold")).pack(anchor="w")
-        tk.Label(box, text="Quản lý các loại phòng, số giường và giá thuê", bg="white", fg=MUTED,
-                 font=(FONT, 10)).pack(anchor="w")
-        edge = tk.Frame(row, bg=INPUT_BORDER, padx=1, pady=1)
-        edge.pack(side="right", anchor="n")
-        FlatButton(edge, "×", self.destroy, bg="white", hover="#EEF4FF", fg=NAVY, font=(FONT, 16),
-                   padx=14, pady=3).pack()
-        tk.Frame(head, bg=LINE, height=1).pack(fill="x")
+        box = tk.Frame(head, bg=BORDER, padx=1, pady=1)
+        box.pack(side="right", padx=(0, 30), pady=24)
+        x = tk.Label(box, text="×", bg="white", fg=NAVY, font=(FONT, 16), width=3, cursor="hand2")
+        x.pack(ipady=4)
+        x.bind("<Button-1>", lambda _e: self.destroy())
+        x.bind("<Enter>", lambda _e: x.config(bg="#EEF4FF"))
+        x.bind("<Leave>", lambda _e: x.config(bg="white"))
+        txt = tk.Frame(head, bg="white")
+        txt.pack(side="left", padx=32, pady=(22, 18))
+        tk.Label(txt, text="Loại phòng", bg="white", fg=NAVY, font=(FONT, 20, "bold"), anchor="w").pack(fill="x")
+        tk.Label(txt, text="Quản lý các loại phòng, số giường và giá thuê", bg="white", fg=MUTED,
+                 font=(FONT, 10), anchor="w").pack(fill="x")
 
-        body = tk.Frame(self, bg=PAGE_BG)
-        body.pack(fill="both", expand=True, padx=28, pady=(18, 0))
-        bar = tk.Frame(body, bg=PAGE_BG)
-        bar.pack(fill="x")
+        pad = dict(padx=30)
+        bar = tk.Frame(self, bg=PAGE_BG)
+        bar.pack(fill="x", pady=(24, 0), **pad)
+        SearchBox(bar, self.kw, "Tên loại, số giường, giá...", width=310).pack(side="right")
         IconButton(bar, "Thêm", "plus", self.on_add, "primary").pack(side="left", padx=(0, 10))
         self.btn_edit = IconButton(bar, "Sửa", "edit", self.on_edit, "outline", enabled=False)
         self.btn_edit.pack(side="left", padx=(0, 10))
         self.btn_del = IconButton(bar, "Xóa", "trash", self.on_delete, "danger", enabled=False)
         self.btn_del.pack(side="left")
-        SearchBox(bar, self.kw, "Tên loại, số giường, giá...", width=270).pack(side="right")
 
-        card = Card(body)
-        card.pack(fill="both", expand=True, pady=(16, 0))
-        foot = tk.Frame(card.inner, bg="white")
-        foot.pack(side="bottom", fill="x")
-        tk.Frame(foot, bg=LINE, height=1).pack(fill="x")
-        frow = tk.Frame(foot, bg="white")
-        frow.pack(fill="x", padx=16, pady=10)
-        self.foot_l = tk.Label(frow, bg="white", fg=MUTED, font=(FONT, 9))
+        foot = tk.Frame(self, bg=PAGE_BG)                           # pack đáy trước để bảng co giãn phần giữa
+        foot.pack(side="bottom", fill="x", pady=(14, 22), **pad)
+        close = tk.Frame(foot, bg=BORDER, padx=1, pady=1)
+        close.pack(side="right")
+        c = tk.Label(close, text="Đóng", bg="white", fg=NAVY, font=(FONT, 11, "bold"), cursor="hand2", width=9)
+        c.pack(ipady=9)
+        c.bind("<Button-1>", lambda _e: self.destroy())
+        c.bind("<Enter>", lambda _e: c.config(bg="#EEF4FF"))
+        c.bind("<Leave>", lambda _e: c.config(bg="white"))
+
+        card = Card(self)
+        card.pack(fill="both", expand=True, pady=(18, 0), **pad)
+        fb = tk.Frame(card.inner, bg="white")
+        fb.pack(side="bottom", fill="x")
+        tk.Frame(fb, bg=LINE, height=1).pack(fill="x")
+        row = tk.Frame(fb, bg="white")
+        row.pack(fill="x", padx=16, pady=12)
+        self.foot_l = tk.Label(row, bg="white", fg=MUTED, font=(FONT, 9))
         self.foot_l.pack(side="left")
-        tk.Label(frow, text="Bấm vào một dòng để chọn, bấm đúp để sửa", bg="white", fg=MUTED,
+        tk.Label(row, text="Bấm vào một dòng để chọn, bấm đúp để sửa", bg="white", fg=MUTED,
                  font=(FONT, 9)).pack(side="right")
-        self.table = DataTable(card.inner, self._on_pick, self.on_edit, TYPE_COLS, "MaLoai")
-        self.table.bold_keys = self.table.navy_keys = ("TenLoai",)
+        self.table = TypeTable(card.inner, self._on_pick, lambda: self.on_edit())
         self.table.pack(fill="both", expand=True)
 
-        bottom = tk.Frame(self, bg=PAGE_BG)
-        bottom.pack(fill="x", padx=28, pady=16)
-        edge = tk.Frame(bottom, bg=INPUT_BORDER, padx=1, pady=1)
-        edge.pack(side="right")
-        FlatButton(edge, "Đóng", self.destroy, bg="white", hover="#EEF4FF", fg=NAVY, padx=26, pady=8).pack()
-
-    # ---- dữ liệu / tìm kiếm
-    def refresh(self):
-        self.rows = load_types()
-        self.apply()
-
-    def apply(self):
-        kw = fold(self.kw.get().strip())
-        self.shown = [r for r in self.rows if not kw or kw in r["_hay"]]
-        self.table.load(self.shown)
-        self.foot_l.config(text=f"Hiển thị {len(self.shown)} / {len(self.rows)} loại phòng")
-
-    def _on_pick(self, ident):
-        self.sel = ident
-        self.btn_edit.set_enabled(ident is not None)
-        self.btn_del.set_enabled(ident is not None)
-
-    def _row(self):
-        return next((r for r in self.rows if r["MaLoai"] == self.sel), None)
-
-    # ---- biểu mẫu thêm / sửa
-    @staticmethod
-    def _fields():
-        return [dict(key="TenLoai", label="Tên loại phòng", required=True, ph="Ví dụ: Phòng 4 người", span=2),
-                dict(key="SoGiuong", label="Số giường", required=True, ph=f"1 - {MAX_BEDS}"),
-                dict(key="GiaThue", label="Giá thuê (đ/người/tháng)", required=True, ph="Ví dụ: 600000")]
-
-    @staticmethod
-    def _validator(cur=None):
-        """cur=None: đang THÊM; có giá trị: đang SỬA loại phòng đó (dict). Lỗi -> (khóa ô, thông báo)."""
-        def check(v):
-            name = " ".join(v["TenLoai"].split())
-            if not name:
-                return None, ("TenLoai", "Tên loại phòng không được để trống.")
-            if len(name) > 40:
-                return None, ("TenLoai", "Tên loại phòng tối đa 40 ký tự.")
-            # so sánh trong Python: COLLATE NOCASE của SQLite không phân biệt hoa/thường với chữ có dấu (Ư, Ờ...)
-            if any(r["TenLoai"].casefold() == name.casefold() for r in
-                   db.query("SELECT TenLoai FROM LoaiPhong WHERE MaLoai<>?", (cur["MaLoai"] if cur else 0,))):
-                return None, ("TenLoai", f"Loại phòng “{name}” đã tồn tại.")
-            beds = v["SoGiuong"]
-            if not (beds.isascii() and beds.isdigit() and 1 <= int(beds) <= MAX_BEDS):
-                return None, ("SoGiuong", f"Số giường phải là số nguyên từ 1 đến {MAX_BEDS}.")
-            price = v["GiaThue"].replace(".", "").replace(",", "").replace(" ", "")
-            if not (price.isascii() and price.isdigit() and 0 < int(price) <= MAX_PRICE):
-                return None, ("GiaThue", f"Giá thuê phải là số tiền hợp lệ (ví dụ 600000), tối đa {money(MAX_PRICE)} đ.")
-            if cur:                         # không cho giảm số giường thấp hơn số người đang ở trong phòng thuộc loại này
-                over = db.query("""SELECT p.TenPhong, COUNT(h.MaHD) AS n FROM Phong p
-                                   LEFT JOIN HopDong h ON h.MaPhong=p.MaPhong AND h.TrangThai='Đang thuê'
-                                   WHERE p.MaLoai=? GROUP BY p.MaPhong HAVING n>? ORDER BY p.TenPhong""",
-                                (cur["MaLoai"], int(beds)))
-                if over:
-                    return None, ("SoGiuong", f"Phòng {over[0]['TenPhong']} đang có {over[0]['n']} sinh viên ở, "
-                                              f"không thể đổi loại này xuống còn {beds} giường.")
-            return {"TenLoai": name, "SoGiuong": int(beds), "GiaThue": int(price)}, None
-        return check
-
-    # ---- thao tác
-    def on_add(self):
-        d = form_modal(self, "Thêm loại phòng", self._fields(), validate=self._validator(), width=540)
-        if not d:
-            return
-        new_id = db.execute("INSERT INTO LoaiPhong(TenLoai,SoGiuong,GiaThue) VALUES(?,?,?)",
-                            (d["TenLoai"], d["SoGiuong"], d["GiaThue"]))
-        db.ghi_nhat_ky("phong", f"Thêm loại phòng **{d['TenLoai']}**")
-        self.changed = True
-        self.kw.set("")
-        self.refresh()
-        self.table.select(new_id, scroll=True)
-
-    def on_edit(self):
-        r = self._row()
-        if not r:
-            return
-        d = form_modal(self, "Cập nhật loại phòng", self._fields(), r, validate=self._validator(r), width=540)
-        if not d:
-            return
-        db.execute("UPDATE LoaiPhong SET TenLoai=?,SoGiuong=?,GiaThue=? WHERE MaLoai=?",
-                   (d["TenLoai"], d["SoGiuong"], d["GiaThue"], r["MaLoai"]))
-        db.ghi_nhat_ky("phong", f"Cập nhật loại phòng **{d['TenLoai']}**")
-        self.changed = True
-        self.refresh()
-
-    def on_delete(self):
-        r = self._row()
-        if not r:
-            return
-        if r["SoPhong"]:
-            names = [x["TenPhong"] for x in db.query("SELECT TenPhong FROM Phong WHERE MaLoai=? ORDER BY TenPhong",
-                                                      (r["MaLoai"],))]
-            more = f" và {len(names) - 5} phòng khác" if len(names) > 5 else ""
-            return messagebox.showerror(
-                "Không thể xóa", f"Loại “{r['TenLoai']}” đang được {len(names)} phòng sử dụng "
-                                 f"({', '.join(names[:5])}{more}).\nHãy đổi loại của các phòng đó trước khi xóa.",
-                parent=self)
-        if not messagebox.askyesno("Xác nhận", f"Bạn có chắc chắn muốn xóa loại phòng “{r['TenLoai']}”?", parent=self):
-            return
-        try:
-            db.execute("DELETE FROM LoaiPhong WHERE MaLoai=?", (r["MaLoai"],))
-        except sqlite3.IntegrityError:
-            return messagebox.showerror("Lỗi", "Không thể xóa vì loại phòng này đang được sử dụng.", parent=self)
-        db.ghi_nhat_ky("phong", f"Xóa loại phòng **{r['TenLoai']}**")
-        self.changed = True
-        self.refresh()
-
-    # ---- hiển thị
-    def _center(self):
+    def _center(self, parent):
+        top = parent.winfo_toplevel()
         self.update_idletasks()
-        top = self.master.winfo_toplevel()
-        w, h = self.W, self.H
-        x = top.winfo_rootx() + (top.winfo_width() - w) // 2
-        y = top.winfo_rooty() + (top.winfo_height() - h) // 2
-        x = max(0, min(x, self.winfo_screenwidth() - w))
-        y = max(0, min(y, self.winfo_screenheight() - h - 60))
-        self.geometry(f"{w}x{h}+{x}+{y}")
+        x = top.winfo_rootx() + (top.winfo_width() - self.W) // 2
+        y = top.winfo_rooty() + (top.winfo_height() - self.H) // 2
+        x = max(0, min(x, self.winfo_screenwidth() - self.W))
+        y = max(0, min(y, self.winfo_screenheight() - self.H - 60))
+        self.geometry(f"{self.W}x{self.H}+{x}+{y}")
 
     def show(self):
-        """Hiện hộp thoại, chờ người dùng đóng. Trả về True nếu đã thêm / sửa / xóa loại phòng."""
-        self._center()
-        try:                                                            # grab_set cần cửa sổ đã hiện (Linux/macOS)
+        try:
             self.wait_visibility()
             self.grab_set()
         except tk.TclError:
             pass
         self.wait_window()
-        return self.changed
+
+    # ---- dữ liệu
+    def refresh(self):
+        self.rows = load_types()
+        self.apply()
+
+    def apply(self):
+        self.shown = [r for r in self.rows if match(self.kw.get(), r["_hay"])]
+        self.table.selected = self.sel
+        self.table.load(self.shown)
+        self.foot_l.config(text=f"Hiển thị {len(self.shown)} / {len(self.rows)} loại phòng")
+
+    def _on_pick(self, ma):
+        self.sel = ma
+        self.btn_edit.set_enabled(ma is not None)
+        self.btn_del.set_enabled(ma is not None)
+
+    def _type(self, ma):
+        return next((r for r in self.rows if r["MaLoai"] == ma), None)
+
+    # ---- thêm / sửa / xóa
+    @staticmethod
+    def _fields():
+        return [{"key": "TenLoai", "label": "Tên loại phòng", "ph": "Ví dụ: Phòng 4 người", "required": True, "span": 2},
+                {"key": "SoGiuong", "label": "Số giường", "ph": "4", "required": True, "span": 2},
+                {"key": "GiaThue", "label": "Giá thuê (đ/người/tháng)", "ph": "600000", "required": True,
+                 "span": 2}]
+
+    @staticmethod
+    def _validator(cur=None):
+        def check(v):
+            v = dict(v, GiaThue=v["GiaThue"].replace(".", "").replace(",", "").replace(" ", ""))
+            if not v["TenLoai"]:
+                return None, ("TenLoai", "Tên loại phòng không được để trống.")
+            if db.query("SELECT 1 FROM LoaiPhong WHERE TenLoai=? COLLATE NOCASE AND MaLoai<>?",
+                        (v["TenLoai"], cur["MaLoai"] if cur else 0), one=True):
+                return None, ("TenLoai", f"Loại phòng \"{v['TenLoai']}\" đã tồn tại.")
+            if not (v["SoGiuong"].isascii() and v["SoGiuong"].isdigit() and 0 < int(v["SoGiuong"]) <= 99):
+                return None, ("SoGiuong", "Số giường phải là số nguyên từ 1 đến 99.")
+            if not (v["GiaThue"].isascii() and v["GiaThue"].isdigit() and int(v["GiaThue"]) > 0):
+                return None, ("GiaThue", "Giá thuê phải là số nguyên dương (đồng).")
+            if cur:                                   # không được giảm số giường dưới số người đang ở một phòng
+                most = db.query("""SELECT COALESCE(MAX(n),0) AS m FROM (
+                                     SELECT COUNT(*) AS n FROM HopDong h JOIN Phong p ON p.MaPhong=h.MaPhong
+                                     WHERE p.MaLoai=? AND h.TrangThai='Đang thuê' GROUP BY h.MaPhong)""",
+                                (cur["MaLoai"],), one=True)["m"]
+                if int(v["SoGiuong"]) < most:
+                    return None, ("SoGiuong", f"Có phòng đang có {most} sinh viên ở, "
+                                              f"không thể giảm xuống {v['SoGiuong']} giường.")
+            return dict(v, SoGiuong=int(v["SoGiuong"]), GiaThue=int(v["GiaThue"])), None
+        return check
+
+    def on_add(self):
+        d = form_modal(self, "Thêm loại phòng", self._fields(), validate=self._validator(), width=500)
+        if not d:
+            return
+        new_id = db.execute("INSERT INTO LoaiPhong(TenLoai,SoGiuong,GiaThue) VALUES(?,?,?)",
+                            (d["TenLoai"], d["SoGiuong"], d["GiaThue"]))
+        db.ghi_nhat_ky("phong", f"Thêm loại phòng **{d['TenLoai']}**")
+        self.kw.set("")
+        self.sel = new_id
+        self.refresh()
+        self.table.select(new_id, scroll=True)
+
+    def on_edit(self):
+        r = self._type(self.sel)
+        if not r:
+            return
+        cur = dict(r, SoGiuong=r["SoGiuong"], GiaThue=r["GiaThue"])
+        d = form_modal(self, "Sửa loại phòng", self._fields(), cur, validate=self._validator(r), width=500)
+        if not d:
+            return
+        db.execute("UPDATE LoaiPhong SET TenLoai=?,SoGiuong=?,GiaThue=? WHERE MaLoai=?",
+                   (d["TenLoai"], d["SoGiuong"], d["GiaThue"], r["MaLoai"]))
+        db.ghi_nhat_ky("phong", f"Cập nhật loại phòng **{d['TenLoai']}**")
+        self.refresh()
+
+    def on_delete(self):
+        r = self._type(self.sel)
+        if not r:
+            return
+        if r["DungN"]:
+            return error(f"Không thể xóa \"{r['TenLoai']}\" vì đang có {r['DungN']} phòng dùng loại này.\n"
+                         "Hãy đổi loại của các phòng đó trước.")
+        if not messagebox.askyesno("Xác nhận", f"Bạn có chắc chắn muốn xóa loại phòng {r['TenLoai']}?", parent=self):
+            return
+        try:
+            db.execute("DELETE FROM LoaiPhong WHERE MaLoai=?", (r["MaLoai"],))
+        except sqlite3.IntegrityError:
+            return error("Không thể xóa vì loại phòng này đang được sử dụng.")
+        db.ghi_nhat_ky("phong", f"Xóa loại phòng **{r['TenLoai']}**")
+        self.sel = None
+        self._on_pick(None)
+        self.refresh()
 
 
 # ---------------------------------------------------------------------- bảng danh sách
@@ -389,7 +387,9 @@ class BedMap(tk.Frame):
         rounded_rect(cv, x + TILE_W - 16 - bw, y + 12, x + TILE_W - 16, y + 36, 12, fill=fill, outline=fill)
         cv.create_text(x + TILE_W - 16 - bw / 2, y + 24, text=r["TinhTrang"], font=self.f_bed, fill=fg)
         cv.create_text(x + 16, y + 46, anchor="w", font=self.f_norm, fill=MUTED,
-                       text=fit(f"{r['TenLoai']} · {r['Gia']} đ/tháng · {r['DangO']}/{r['SoGiuong']}",
+                       text=fit(f"{r['ToaNha']} · {r['TenLoai']} · {r['Gia']} đ · {r['DangO']}/{r['SoGiuong']}"
+                                if r["ToaNha"] else
+                                f"{r['TenLoai']} · {r['Gia']} đ/tháng · {r['DangO']}/{r['SoGiuong']}",
                                 TILE_W - 32, self.f_norm))
         maint = r["TrangThai"] == "Bảo trì"
         for i in range(r["SoGiuong"]):
@@ -438,6 +438,7 @@ class PhongScreen(tk.Frame):
         super().__init__(master, bg=PAGE_BG)
         self.user = user
         self.filter, self.floor, self.view, self.sel, self._rate = FILTERS[0], ALL_FLOORS, "list", None, 0
+        self.building = ALL_BUILDINGS
         self.rows, self.shown, self.counts = [], [], {n: 0 for n in FILTERS}
         self.kw = tk.StringVar(master=self)          # main.goto() điền sẵn ô tìm kiếm qua biến này
         self._build()
@@ -447,14 +448,8 @@ class PhongScreen(tk.Frame):
     # ---- dựng giao diện
     def _build(self):
         pad = dict(padx=40)
-        head = tk.Frame(self, bg=PAGE_BG)
-        head.pack(fill="x", pady=(30, 0), **pad)
-        box = tk.Frame(head, bg=PAGE_BG)
-        box.pack(side="left")
-        tk.Label(box, text="Quản lý phòng", bg=PAGE_BG, fg=NAVY, font=(FONT, 20, "bold")).pack(anchor="w")
-        tk.Label(box, text="Theo dõi tình trạng phòng, giường trống và giá thuê", bg=PAGE_BG, fg=MUTED,
-                 font=(FONT, 10)).pack(anchor="w")
-        SearchBox(head, self.kw, "Tên phòng, loại, tầng, sinh viên...").pack(side="right", anchor="n")
+        page_header(self, "Quản lý phòng", "Theo dõi tình trạng phòng, giường trống và giá thuê", self.kw,
+                    "Tìm theo tên phòng, tòa nhà, loại phòng...")
 
         self.stats = tk.Frame(self, bg=PAGE_BG)
         self.stats.pack(fill="x", pady=(16, 0), **pad)
@@ -487,8 +482,13 @@ class PhongScreen(tk.Frame):
         self.floor_var = tk.StringVar(master=self, value=ALL_FLOORS)
         self.floor_cb = ttk.Combobox(chips, textvariable=self.floor_var, state="readonly", width=16,
                                      values=[ALL_FLOORS], font=(FONT, 10))
-        self.floor_cb.pack(side="left", ipady=7)
+        self.floor_cb.pack(side="left", ipady=7, padx=(0, 10))
         self.floor_cb.bind("<<ComboboxSelected>>", lambda _e: self.set_floor(self.floor_var.get()))
+        self.bld_var = tk.StringVar(master=self, value=ALL_BUILDINGS)
+        self.bld_cb = ttk.Combobox(chips, textvariable=self.bld_var, state="readonly", width=16,
+                                   values=[ALL_BUILDINGS], font=(FONT, 10))
+        self.bld_cb.pack(side="left", ipady=7)
+        self.bld_cb.bind("<<ComboboxSelected>>", lambda _e: self.set_building(self.bld_var.get()))
 
         card = Card(self)
         card.pack(fill="both", expand=True, padx=40, pady=(0, 30))
@@ -542,6 +542,11 @@ class PhongScreen(tk.Frame):
         if self.floor not in floors:
             self.floor = ALL_FLOORS
             self.floor_var.set(ALL_FLOORS)
+        blds = sorted({r["ToaNha"] for r in self.rows if r["ToaNha"]}, key=fold)
+        self.bld_cb.config(values=[ALL_BUILDINGS] + blds)
+        if self.building not in blds:
+            self.building = ALL_BUILDINGS
+            self.bld_var.set(ALL_BUILDINGS)
         self.apply()
 
     def set_filter(self, name):
@@ -551,6 +556,10 @@ class PhongScreen(tk.Frame):
 
     def set_floor(self, name):
         self.floor = name
+        self.apply()
+
+    def set_building(self, name):
+        self.building = name
         self.apply()
 
     def set_view(self, key):
@@ -564,11 +573,13 @@ class PhongScreen(tk.Frame):
         self.apply()
 
     def apply(self):
-        kw = fold(self.kw.get().strip())
+        kw = self.kw.get()
         fl = None if self.floor == ALL_FLOORS else int(self.floor.split()[-1])
         self.shown = [r for r in self.rows
                       if (self.filter == FILTERS[0] or r["TinhTrang"] == self.filter)
-                      and (fl is None or r["Tang"] == fl) and (not kw or kw in r["_hay"])]
+                      and (fl is None or r["Tang"] == fl)
+                      and (self.building == ALL_BUILDINGS or r["ToaNha"] == self.building)
+                      and match(kw, r["_hay"])]
         for name, chip in self.chips.items():
             chip.set(f"{name} ({self.counts[name]})", name == self.filter)
         self.view_chips["list"].set("Danh sách", self.view == "list")
@@ -593,7 +604,8 @@ class PhongScreen(tk.Frame):
 
     def _fields(self):
         """Các ô của hộp thoại Thêm / Cập nhật phòng (mỗi ô một dòng, theo mẫu thiết kế)."""
-        return [{"key": "TenPhong", "label": "Tên phòng", "ph": "Ví dụ: A301", "required": True, "span": 2},
+        return [{"key": "ToaNha", "label": "Tòa nhà", "ph": "Ví dụ: Tòa A", "required": True},
+                {"key": "TenPhong", "label": "Tên phòng", "ph": "Ví dụ: A301", "required": True},
                 {"key": "Loai", "label": "Loại phòng", "kind": "combo", "opts": self._loai_opts(), "span": 2},
                 {"key": "Tang", "label": "Tầng", "ph": "1", "required": True, "span": 2},
                 {"key": "TrangThai", "label": "Trạng thái", "kind": "combo", "opts": ["Hoạt động", "Bảo trì"],
@@ -604,6 +616,14 @@ class PhongScreen(tk.Frame):
         """Hàm kiểm tra cho hộp thoại. room=None: đang THÊM; có giá trị: đang SỬA phòng đó (dict từ load_rooms).
         Lỗi thì hộp thoại giữ nguyên nội dung và đưa con trỏ về đúng ô."""
         def check(v):
+            tn = re.sub(r"\s+", " ", v["ToaNha"]).strip()
+            if not tn:
+                return None, ("ToaNha", "Tòa nhà không được để trống.")
+            if len(tn) > 30:
+                return None, ("ToaNha", "Tên tòa nhà tối đa 30 ký tự.")
+            if re.fullmatch(r"[A-Za-z0-9]{1,3}", tn):          # gõ "a" -> "Tòa A"
+                tn = f"Tòa {tn.upper()}"
+            v = dict(v, ToaNha=tn)
             if not v["TenPhong"]:
                 return None, ("TenPhong", "Tên phòng không được để trống.")
             if not (v["Tang"].isascii() and v["Tang"].isdigit() and int(v["Tang"]) <= 99):
@@ -627,13 +647,14 @@ class PhongScreen(tk.Frame):
         if not d:
             return
         try:
-            new_id = db.execute("INSERT INTO Phong(TenPhong,MaLoai,Tang,TrangThai) VALUES(?,?,?,?)",
-                                (d["TenPhong"], pick_id(d["Loai"]), d["Tang"], d["TrangThai"]))
+            new_id = db.execute("INSERT INTO Phong(TenPhong,ToaNha,MaLoai,Tang,TrangThai) VALUES(?,?,?,?,?)",
+                                (d["TenPhong"], d["ToaNha"], pick_id(d["Loai"]), d["Tang"], d["TrangThai"]))
         except sqlite3.IntegrityError:
             return error("Không lưu được: tên phòng đã tồn tại.")
         db.ghi_nhat_ky("phong", f"Thêm phòng **{d['TenPhong']}**")
-        self.filter, self.floor = FILTERS[0], ALL_FLOORS
+        self.filter, self.floor, self.building = FILTERS[0], ALL_FLOORS, ALL_BUILDINGS
         self.floor_var.set(ALL_FLOORS)
+        self.bld_var.set(ALL_BUILDINGS)
         self.kw.set("")
         self.refresh()
         (self.table if self.view == "list" else self.bedmap).select(new_id, scroll=True)
@@ -651,8 +672,8 @@ class PhongScreen(tk.Frame):
         if d["TrangThai"] == "Bảo trì" and r["DangO"] and not messagebox.askyesno(
                 "Xác nhận", f"Phòng {r['TenPhong']} đang có {r['DangO']} sinh viên ở. Vẫn chuyển sang bảo trì?"):
             return
-        db.execute("UPDATE Phong SET TenPhong=?,MaLoai=?,Tang=?,TrangThai=? WHERE MaPhong=?",
-                   (d["TenPhong"], pick_id(d["Loai"]), d["Tang"], d["TrangThai"], r["MaPhong"]))
+        db.execute("UPDATE Phong SET TenPhong=?,ToaNha=?,MaLoai=?,Tang=?,TrangThai=? WHERE MaPhong=?",
+                   (d["TenPhong"], d["ToaNha"], pick_id(d["Loai"]), d["Tang"], d["TrangThai"], r["MaPhong"]))
         db.ghi_nhat_ky("phong", f"Cập nhật phòng **{d['TenPhong']}**")
         self.refresh()
 
@@ -673,4 +694,4 @@ class PhongScreen(tk.Frame):
 
     def on_types(self):
         LoaiPhongDialog(self).show()
-        self.refresh()                      # giá / số giường có thể đã đổi
+        self.refresh()
