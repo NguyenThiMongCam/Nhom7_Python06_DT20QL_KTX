@@ -694,4 +694,8 @@ class PhongScreen(tk.Frame):
 
     def on_types(self):
         LoaiPhongDialog(self).show()
+<<<<<<< Updated upstream
         self.refresh()
+=======
+        self.refresh()
+>>>>>>> Stashed changes
