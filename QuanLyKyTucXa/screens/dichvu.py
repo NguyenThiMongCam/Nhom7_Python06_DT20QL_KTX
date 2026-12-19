@@ -10,7 +10,7 @@ import database as db
 from screens.base import error, money, pick_id, valid_date
 from screens.login import BORDER, FONT, MUTED, NAVY, PAGE_BG, PRIMARY, SEL_BG, TEXT, FlatButton, rounded_rect
 from screens.modal import form_modal
-from screens.sinhvien import Card, Chip, DataTable, SearchBox, fold
+from screens.sinhvien import Card, Chip, DataTable, fold, match, page_header
 from screens.uikit import (BAR_OK, DANGER, GREEN_FG, TRACK, ActionButton, draw_dot, fit, glyph, room_cell, two_lines)
 
 LINE = "#E6ECF7"
@@ -625,14 +625,9 @@ class DichVuScreen(tk.Frame):
     # ---- dựng giao diện
     def _build(self):
         pad = dict(padx=40)
-        head = tk.Frame(self, bg=PAGE_BG)
-        head.pack(fill="x", pady=(30, 0), **pad)
-        box = tk.Frame(head, bg=PAGE_BG)
-        box.pack(side="left")
-        tk.Label(box, text="Dịch vụ & sửa chữa", bg=PAGE_BG, fg=NAVY, font=(FONT, 20, "bold")).pack(anchor="w")
-        tk.Label(box, text="Theo dõi phòng nào đang hỏng gì, ai phụ trách, tiến độ sửa chữa và thu phí dịch vụ",
-                 bg=PAGE_BG, fg=MUTED, font=(FONT, 10)).pack(anchor="w")
-        SearchBox(head, self.kw, "Tìm theo phòng, hạng mục, người phụ trách...").pack(side="right", anchor="n")
+        page_header(self, "Dịch vụ & sửa chữa",
+                    "Theo dõi phòng nào đang hỏng gì, ai phụ trách, tiến độ sửa chữa và thu phí dịch vụ",
+                    self.kw, "Tìm theo phòng, hạng mục, người phụ trách...")
 
         self.stats = tk.Frame(self, bg=PAGE_BG)
         self.stats.pack(fill="x", pady=(16, 0), **pad)
@@ -826,11 +821,11 @@ class DichVuScreen(tk.Frame):
         return (self.month is None or f["Thang"] == self.month) and (self.svc == ALL_SVC or f["TenDV"] == self.svc)
 
     def apply(self):
-        kw = fold(self.kw.get().strip())
+        kw = self.kw.get().strip()
         f, cat = self.filter, self.cat
         self.shown = [i for i in self.issues
                       if ((i["TrangThai"] != "Đã xong") if f == FILTERS[0] else i["TrangThai"] == f)
-                      and (cat == ALL_CATS or i["HangMuc"] == cat) and (not kw or kw in i["_hay"])]
+                      and (cat == ALL_CATS or i["HangMuc"] == cat) and match(kw, i["_hay"])]
         by = {}
         for i in self.shown:
             by.setdefault(i["MaPhong"], []).append(i)
@@ -838,14 +833,14 @@ class DichVuScreen(tk.Frame):
         for r in self.rooms:        # phòng ổn định chỉ hiện ở bộ lọc "Cần xử lý" (để thấy toàn cảnh)
             items = by.get(r["MaPhong"], [])
             healthy_ok = f == FILTERS[0] and cat == ALL_CATS and (
-                not kw or kw in fold(f"{r['TenPhong']} {r['PhuTrach'] or ''}"))
+                match(kw, fold(f"{r['TenPhong']} {r['PhuTrach'] or ''}")))
             if items or healthy_ok:
                 groups.append(dict(r, Issues=items))
-        base = [x for x in self.fees if self._fee_scope(x) and (not kw or kw in x["_hay"])]
+        base = [x for x in self.fees if self._fee_scope(x) and match(kw, x["_hay"])]
         self.fcounts = {FEE_FILTERS[0]: len(base), FEE_FILTERS[1]: sum(1 for x in base if x["TrangThai"] == "Chưa thu"),
                         FEE_FILTERS[2]: sum(1 for x in base if x["TrangThai"] == "Đã thu")}
         self.fshown = [x for x in base if self.ffilter == FEE_FILTERS[0] or x["TrangThai"] == self.ffilter]
-        prices = [p for p in self.prices if not kw or kw in fold(p["TenDV"])]
+        prices = [p for p in self.prices if match(kw, fold(p["TenDV"]))]
         for name, chip in self.chips.items():
             chip.set(f"{name} ({self.counts[name]})", name == self.filter)
         for name, chip in self.fchips.items():
