@@ -1,3 +1,4 @@
+
 import html
 import math
 import os
@@ -14,7 +15,7 @@ from screens.base import error, money, parse_date
 from screens.hoadon import load_invoices, month_end, monthly_services
 from screens.hopdong import classify as classify_contract
 from screens.login import BORDER, FONT, INPUT_BORDER, MUTED, NAVY, PAGE_BG, PRIMARY, TEXT, rounded_rect
-from screens.sinhvien import GREEN_BG, GREEN_FG, LINE, Card, IconButton, SearchBox, fold
+from screens.sinhvien import GREEN_BG, GREEN_FG, LINE, Card, IconButton, fold, page_header
 
 ALL_ROOMS = "Tất cả phòng"
 C_REV, C_DEBT, C_PAID = "#1558C0", "#A9D3FF", "#22A94B"
@@ -342,28 +343,19 @@ class ThongKeScreen(tk.Frame):
     # ---- dựng giao diện
     def _build(self, root):
         pad = 40
-        head = tk.Frame(root, bg=PAGE_BG)
-        head.pack(fill="x", padx=pad, pady=(28, 0))
-        box = tk.Frame(head, bg=PAGE_BG)
-        box.pack(side="left")
-        tk.Label(box, text="Thống kê & báo cáo", bg=PAGE_BG, fg=NAVY, font=(FONT, 20, "bold")).pack(anchor="w")
-        tk.Label(box, text="Theo dõi, phân tích dữ liệu và xuất báo cáo chi tiết", bg=PAGE_BG, fg=MUTED,
-                 font=(FONT, 10)).pack(anchor="w")
+        head = page_header(root, "Thống kê & báo cáo", "Theo dõi, phân tích dữ liệu và xuất báo cáo chi tiết", self.kw,
+                           "Tìm sinh viên, phòng, hợp đồng, hóa đơn...", padx=pad)
+        from screens.dashboard import LiveSearch              # nhập trễ để tránh vòng lặp import
+        LiveSearch(head.search, self.kw, lambda t: self.go(t[0], **t[1]), self.user.get("VaiTro") == "admin")
 
-        right = tk.Frame(head, bg=PAGE_BG)
-        right.pack(side="right", anchor="n")
-        top = tk.Frame(right, bg=PAGE_BG)
-        top.pack(anchor="e")
-        self._admin_chip(top).pack(side="right", padx=(14, 0))
+        top = tk.Frame(root, bg=PAGE_BG)
+        top.pack(fill="x", padx=pad, pady=(12, 0))
+        self._admin_chip(top).pack(side="right", padx=(10, 0))
         self.bell = tk.Canvas(top, width=44, height=44, bg=PAGE_BG, highlightthickness=0, cursor="hand2")
         self.bell.pack(side="right")
         self.bell.bind("<Button-1>", self._show_bell)
-        search = SearchBox(top, self.kw, "Tìm sinh viên, phòng, hóa đơn...", width=290)
-        search.pack(side="right", padx=(0, 14))
-        search.entry.bind("<Return>", lambda _e: self._global_search())
-        filt = tk.Frame(right, bg=PAGE_BG)
-        filt.pack(anchor="e", pady=(8, 0))
-        IconButton(filt, "Xem báo cáo", "chart", self.on_report, "primary").pack(side="right")
+        filt = top
+        IconButton(filt, "Xem báo cáo", "chart", self.on_report, "primary").pack(side="right", padx=(10, 0))
         for var, values, w in ((self.room_var, [ALL_ROOMS] + [n for _m, n in self.rooms], 14),
                                (self.month_var, [month_label(m) for m in self.months], 15)):
             cb = ttk.Combobox(filt, textvariable=var, values=values, width=w, state="readonly", font=(FONT, 10))
@@ -681,11 +673,6 @@ class ThongKeScreen(tk.Frame):
             menu.tk_popup(e.x_root, e.y_root + 20)
         finally:
             menu.grab_release()
-
-    # ---- tìm kiếm toàn hệ thống (Enter)
-    def _global_search(self):
-        from screens.dashboard import show_search_results
-        show_search_results(self, self.kw.get(), lambda t: self.go(t[0], **t[1]), self.user.get("VaiTro") == "admin")
 
     # ---- xuất báo cáo: trang in mở bằng trình duyệt -> Lưu thành PDF
     def on_report(self):
