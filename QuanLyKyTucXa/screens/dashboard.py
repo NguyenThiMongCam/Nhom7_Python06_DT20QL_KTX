@@ -6,12 +6,11 @@ from tkinter import filedialog, messagebox, ttk
 
 import database as db
 from screens.base import error, money, parse_date
-from screens.login import BORDER, FONT, MUTED, NAVY, PAGE_BG, PRIMARY, SEL_BG, TEXT, FlatButton, rounded_rect
+from screens.login import BORDER, FONT, INPUT_BORDER, MUTED, NAVY, PAGE_BG, PRIMARY, SEL_BG, TEXT, FlatButton, rounded_rect
 from screens.student_home import ScrollFrame, card
 
 WEEKDAYS = ["Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy", "Chủ Nhật"]
 SOON_DAYS = 7                                    # "sắp hết hạn" trên trang chủ = trong 7 ngày
-PLACEHOLDER = "Tìm sinh viên, phòng, hóa đơn..."
 TAGS = {"Hợp đồng": ("#FFF1D6", "#9A6700"), "Công nợ": ("#FDE8E8", "#B42318"), "Hóa đơn": ("#E3EEFF", "#1558C0"),
         "Sửa chữa": ("#DDF5E6", "#0E7A3B"), "Gia hạn": ("#EEE8FF", "#5B3FC4")}
 DOTS = {"thu": "#1558C0", "phong": "#22A06B", "hoadon": "#E58A12", "sv": "#7FA6E8", "yeucau": "#C0392B"}
@@ -120,11 +119,11 @@ def time_label(ts, now=None):
 
 def search_all(text, is_admin=True):
     """Tìm trên toàn hệ thống (không phân biệt hoa/thường và dấu). Trả về [(loại, mô tả, (trang, tham số goto))]."""
-    from screens.sinhvien import fold                         # nhập trễ để tránh vòng lặp import
-    kw = fold(text.strip())
+    from screens.sinhvien import fold, match                  # nhập trễ để tránh vòng lặp import
+    kw = text.strip()
     if not kw:
         return []
-    hit = lambda *parts: kw in fold(" ".join(str(p or "") for p in parts))
+    hit = lambda *parts: match(kw, fold(" ".join(str(p or "") for p in parts)))
     res, cap = [], 5
 
     def add(kind, label, target, bucket):
@@ -152,7 +151,7 @@ def search_all(text, is_admin=True):
             add("Hóa đơn", f"Hóa đơn phòng {h['TenPhong']} · {h['Thang']}", ("hoadon", {"keyword": h["TenPhong"]}), n)
     for d in db.query("SELECT TenDV, DonVi FROM DichVu ORDER BY MaDV"):
         if hit(d["TenDV"], d["DonVi"]):
-            add("Dịch vụ", f"Dịch vụ {d['TenDV']}", ("dichvu", {"keyword": d["TenDV"]}), n)
+            add("Dịch vụ", f"Dịch vụ {d['TenDV']}", ("dichvu", {"keyword": d["TenDV"], "tab": "price"}), n)
     if is_admin:                                              # trang Nhân viên chỉ dành cho quản lý
         for v in db.query("SELECT HoTen, ChucVu, Email, SDT, TenDangNhap FROM NhanVien ORDER BY MaNV"):
             if hit(v["HoTen"], v["ChucVu"], v["Email"], v["SDT"], v["TenDangNhap"]):
@@ -162,7 +161,7 @@ def search_all(text, is_admin=True):
 
 def show_search_results(parent, text, go, is_admin=True):
     """Tìm `text` trên toàn hệ thống. 1 kết quả -> mở thẳng trang đó; nhiều kết quả -> hộp danh sách, bấm đúp để mở.
-    go(target) mở trang. Dùng chung cho Trang chủ và Thống kê."""
+    go(target) mở trang. Dùng khi nhấn Enter mà chưa có danh sách gợi ý."""
     text = text.strip()
     if not text:
         return
@@ -193,6 +192,117 @@ def show_search_results(parent, text, go, is_admin=True):
     win.bind("<Escape>", lambda _e: win.destroy())
     lb.selection_set(0)
     lb.focus_set()
+
+
+class LiveSearch:
+    """Gợi ý kết quả toàn hệ thống NGAY KHI GÕ (không cần Enter) cho ô tìm kiếm ở Trang chủ và Thống kê.
+
+    Gõ -> danh sách thả xuống hiện dưới ô tìm kiếm; bấm một dòng (hoặc ↑ ↓ rồi Enter) để mở đúng trang.
+    Enter khi chưa có gợi ý -> hộp kết quả như cũ. Esc hoặc bấm ra ngoài để ẩn.
+    box: SearchBox; var: biến chuỗi của ô; go(target): mở trang; is_admin: có tìm trong Nhân viên không.
+    """
+    ROWS, WIDTH, DELAY = 8, 520, 180
+
+    def __init__(self, box, var, go, is_admin):
+        self.box, self.var, self.go, self.admin = box, var, go, is_admin
+        self.win = self.lb = self._job = None
+        self.results = []
+        e = box.entry
+        var.trace_add("write", lambda *_: self._schedule())
+        e.bind("<Down>", lambda _e: self._move(1))
+        e.bind("<Up>", lambda _e: self._move(-1))
+        e.bind("<Return>", self._enter)
+        e.bind("<Escape>", lambda _e: self._hide(), add="+")
+        e.bind("<FocusIn>", lambda _e: self._schedule(), add="+")
+        e.bind("<FocusOut>", lambda _e: box.after(200, self._hide), add="+")
+        box.bind("<Destroy>", lambda _e: self._hide(), add="+")
+
+    def _schedule(self):
+        if self._job:
+            self.box.after_cancel(self._job)
+        self._job = self.box.after(self.DELAY, self._run)
+
+    def _run(self):
+        self._job = None
+        try:
+            text = self.var.get().strip()
+            if not text:
+                return self._hide()
+            self.results = search_all(text, self.admin)
+            self._render(text)
+        except tk.TclError:                                   # trang đã bị đóng khi đang chờ
+            pass
+
+    def _render(self, text):
+        if self.win is None or not self.win.winfo_exists():
+            self.win = tk.Toplevel(self.box)
+            self.win.overrideredirect(True)
+            self.win.configure(bg=INPUT_BORDER)
+            self.lb = tk.Listbox(self.win, font=(FONT, 10), activestyle="none", bd=0, highlightthickness=0,
+                                 exportselection=False, selectbackground=SEL_BG, selectforeground=NAVY,
+                                 bg="white", fg=TEXT, cursor="hand2")
+            self.lb.pack(fill="both", expand=True, padx=1, pady=1)
+            self.lb.bind("<Motion>", self._hover)
+            self.lb.bind("<ButtonPress-1>", self._click)
+        lb = self.lb
+        lb.delete(0, "end")
+        if self.results:
+            for kind, label, _t in self.results:
+                lb.insert("end", f"  {label}      ({kind})")
+            lb.selection_set(0)
+        else:
+            lb.insert("end", f"  Không tìm thấy kết quả cho “{text}”")
+            lb.itemconfig(0, fg=MUTED)
+        lb.config(height=min(self.ROWS, max(1, len(self.results))))
+        self.win.update_idletasks()
+        w = max(self.box.winfo_width(), self.WIDTH)
+        x = self.box.winfo_rootx() + self.box.winfo_width() - w
+        y = self.box.winfo_rooty() + self.box.winfo_height() + 2
+        self.win.geometry(f"{w}x{self.win.winfo_reqheight()}+{x}+{y}")
+        self.win.deiconify()
+        self.win.lift()
+
+    def _hide(self):
+        try:
+            if self.win is not None and self.win.winfo_exists():
+                self.win.destroy()
+        except tk.TclError:
+            pass
+        self.win = self.lb = None
+
+    def _hover(self, e):
+        if self.results:
+            i = self.lb.nearest(e.y)
+            self.lb.selection_clear(0, "end")
+            self.lb.selection_set(i)
+
+    def _click(self, e):
+        if self.results:
+            self._open(self.lb.nearest(e.y))
+        return "break"
+
+    def _move(self, step):
+        if self.win is None or not self.results:
+            return "break"
+        cur = self.lb.curselection()
+        i = max(0, min(len(self.results) - 1, (cur[0] if cur else -1) + step))
+        self.lb.selection_clear(0, "end")
+        self.lb.selection_set(i)
+        self.lb.see(i)
+        return "break"
+
+    def _enter(self, _e=None):
+        if self.win is not None and self.results:
+            cur = self.lb.curselection()
+            self._open(cur[0] if cur else 0)
+        else:
+            show_search_results(self.box, self.var.get(), self.go, self.admin)
+        return "break"
+
+    def _open(self, i):
+        target = self.results[i][2]
+        self._hide()
+        self.go(target)
 
 
 # ---------------------------------------------------------------------- thành phần giao diện
@@ -251,7 +361,7 @@ class DashboardScreen(tk.Frame):
         sc = ScrollFrame(self)
         sc.pack(fill="both", expand=True)
         self.body = tk.Frame(sc.inner, bg=PAGE_BG)
-        self.body.pack(fill="x", padx=26, pady=20)
+        self.body.pack(fill="x", padx=40, pady=(0, 30))
         self.render()
 
     def refresh(self):
@@ -269,24 +379,12 @@ class DashboardScreen(tk.Frame):
     # ---- dựng giao diện
     def render(self):
         b, today = self.body, date.today()
-        head = tk.Frame(b, bg=PAGE_BG)
-        head.pack(fill="x")
-        left = tk.Frame(head, bg=PAGE_BG)
-        left.pack(side="left")
-        tk.Label(left, text="Trang chủ", bg=PAGE_BG, fg=NAVY, font=(FONT, 20, "bold")).pack(anchor="w")
-        tk.Label(left, text=f"Xin chào, {self.user.get('HoTen', '')} · Tổng quan hoạt động ký túc xá · "
-                            f"{WEEKDAYS[today.weekday()]}, {today:%d/%m/%Y}", bg=PAGE_BG, fg=MUTED,
-                 font=(FONT, 10)).pack(anchor="w")
-        sb = tk.Frame(head, bg="white", highlightthickness=1, highlightbackground=BORDER)
-        sb.pack(side="right", anchor="n")
-        tk.Label(sb, text="🔍", bg="white", fg=MUTED).pack(side="left", padx=(10, 0))
-        self.q = tk.StringVar()
-        self.entry = tk.Entry(sb, textvariable=self.q, relief="flat", bd=0, width=30, font=(FONT, 10), bg="white", fg=MUTED)
-        self.entry.pack(side="left", padx=6, pady=9)
-        self.entry.insert(0, PLACEHOLDER)
-        self.entry.bind("<FocusIn>", self._focus_in)
-        self.entry.bind("<FocusOut>", self._focus_out)
-        self.entry.bind("<Return>", lambda _e: self.search())
+        from screens.sinhvien import page_header             # nhập trễ để tránh vòng lặp import
+        self.q = tk.StringVar(master=self)
+        head = page_header(b, "Trang chủ", f"Xin chào, {self.user.get('HoTen', '')} · Tổng quan hoạt động ký túc xá · "
+                                           f"{WEEKDAYS[today.weekday()]}, {today:%d/%m/%Y}",
+                           self.q, "Tìm sinh viên, phòng, hợp đồng, hóa đơn...", padx=0)
+        LiveSearch(head.search, self.q, self.go, self.user.get("VaiTro") == "admin")
 
         bar = tk.Frame(b, bg=PAGE_BG)
         bar.pack(fill="x", pady=(14, 14))
@@ -417,23 +515,6 @@ class DashboardScreen(tk.Frame):
         return c
 
     # ---- tìm kiếm chung
-    def _focus_in(self, _e):
-        if self.entry.get() == PLACEHOLDER:
-            self.entry.delete(0, "end")
-            self.entry.config(fg=TEXT)
-
-    def _focus_out(self, _e):
-        if not self.entry.get().strip():
-            self.entry.delete(0, "end")
-            self.entry.insert(0, PLACEHOLDER)
-            self.entry.config(fg=MUTED)
-
-    def search(self):
-        text = self.entry.get().strip()
-        if not text or text == PLACEHOLDER:
-            return
-        show_search_results(self, text, self.go, self.user.get("VaiTro") == "admin")
-
     # ---- xử lý yêu cầu sửa chữa / về muộn của sinh viên
     def requests_dialog(self):
         win = tk.Toplevel(self)
