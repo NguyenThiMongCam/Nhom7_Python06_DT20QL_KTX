@@ -6,6 +6,7 @@ from datetime import date
 from tkinter import filedialog, messagebox, ttk
 
 import database as db
+from screens.sinhvien import fold, match, page_header
 from screens.base import error, form_dialog, money, parse_date, pick_id, valid_date
 
 # Các thành phần giao diện định nghĩa trực tiếp tại hopdong.py
@@ -305,6 +306,7 @@ class HopDongScreen(tk.Frame):
         self.counts = {name: 0 for name in FILTERS}
         self._style()
         self._build()
+        self.after_idle(lambda: self.kw.trace_add("write", lambda *_: self.apply()))
         self.refresh()
 
     def _style(self):
@@ -334,51 +336,14 @@ class HopDongScreen(tk.Frame):
 
     def _build(self):
         # Tiêu đề và ô tìm kiếm
-        head = tk.Frame(self, bg=PAGE_BG)
-        head.pack(fill="x", padx=16, pady=(12, 1))
-
-        title_box = tk.Frame(head, bg=PAGE_BG)
-        title_box.pack(side="left", fill="x", expand=True)
-
-        tk.Label(
-            title_box, text="Hợp đồng thuê phòng",
-            bg=PAGE_BG, fg=NAVY,
-            font=(FONT, 15, "bold")
-        ).pack(anchor="w")
-
-        tk.Label(
-            title_box,
-            text="Theo dõi thời hạn, gia hạn và kết thúc hợp đồng của sinh viên nội trú",
-            bg=PAGE_BG, fg=MUTED, font=(FONT, 8)
-        ).pack(anchor="w", pady=(1, 0))
-
-        search = tk.Frame(
-            head, bg="white",
-            highlightthickness=1,
-            highlightbackground=BORDER
-        )
-        search.pack(
-            side="right", anchor="n",
-            padx=(10, 0), pady=1
-        )
-
-        LineIcon(
-            search, "search", "#6F8DB7", 13, "white"
-        ).pack(side="left", padx=(7, 3), pady=5)
-
-        self.kw = tk.StringVar()
-        entry = tk.Entry(
-            search, textvariable=self.kw,
-            relief="flat", bd=0, width=22,
-            font=(FONT, 8), bg="white", fg=TEXT
-        )
-        entry.pack(side="left", padx=(0, 7), pady=5)
-        entry.bind("<KeyRelease>", lambda _e: self.apply())
-        entry.bind("<Return>", lambda _e: self.apply())
+        self.kw = tk.StringVar(master=self)
+        page_header(self, "Hợp đồng thuê phòng",
+                    "Theo dõi thời hạn, gia hạn và kết thúc hợp đồng của sinh viên nội trú",
+                    self.kw, "Tìm theo tên, mã SV, phòng, lớp...")
 
         # Bốn thẻ thống kê
         self.stats = tk.Frame(self, bg=PAGE_BG)
-        self.stats.pack(fill="x", padx=16, pady=(9, 0))
+        self.stats.pack(fill="x", padx=40, pady=(9, 0))
 
         for i in range(4):
             self.stats.columnconfigure(
@@ -387,7 +352,7 @@ class HopDongScreen(tk.Frame):
 
         # Thanh thao tác
         bar = tk.Frame(self, bg=PAGE_BG)
-        bar.pack(fill="x", padx=16, pady=(8, 6))
+        bar.pack(fill="x", padx=40, pady=(8, 6))
 
         ActionButton(
             bar, "Thêm hợp đồng", self.on_add,
@@ -431,7 +396,7 @@ class HopDongScreen(tk.Frame):
         # Các chip lọc trạng thái
         self.chips_box = tk.Frame(self, bg=PAGE_BG)
         self.chips_box.pack(
-            fill="x", padx=16, pady=(0, 6)
+            fill="x", padx=40, pady=(0, 6)
         )
 
         self.chips = {}
@@ -459,7 +424,7 @@ class HopDongScreen(tk.Frame):
             highlightthickness=1,
             highlightbackground=BORDER
         )
-        wrap.pack(fill="x", padx=16, pady=(0, 3))
+        wrap.pack(fill="x", padx=40, pady=(0, 3))
 
         self.tree = ttk.Treeview(
             wrap,
@@ -508,7 +473,7 @@ class HopDongScreen(tk.Frame):
             font=(FONT, 7), anchor="w"
         )
         self.foot.pack(
-            fill="x", padx=16, pady=(1, 7)
+            fill="x", padx=40, pady=(1, 7)
         )
 
     def _stat(
@@ -660,7 +625,7 @@ class HopDongScreen(tk.Frame):
                 highlightbackground=PRIMARY if active else BORDER
             )
 
-        keyword = self.kw.get().strip().lower()
+        keyword = self.kw.get()
         rows = []
 
         for row in self.rows:
@@ -674,12 +639,10 @@ class HopDongScreen(tk.Frame):
 
             searchable = (
                 f"{row['MaHD']} {row['MaSV']} {row['HoTen']} "
-                f"{row['TenPhong']} {row['Lop'] or ''} {row['Tinh']}"
-            ).lower()
+                f"{row['TenPhong']} {row['Lop'] or ''} {row['SDT'] or ''} {row['Tinh']}"
+            )
 
-            if status_ok and (
-                not keyword or keyword in searchable
-            ):
+            if status_ok and match(keyword, fold(searchable)):
                 rows.append(row)
 
         rows.sort(
