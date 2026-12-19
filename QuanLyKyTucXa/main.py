@@ -1,8 +1,9 @@
-
+"""Ứng dụng Quản lý Ký túc xá - chạy: python main.py"""
 import tkinter as tk
 from tkinter import ttk
 
 import database as db
+from screens.datepicker import apply_theme
 from screens.dashboard import DashboardScreen
 from screens.dichvu import DichVuScreen
 from screens.hoadon import HoaDonScreen
@@ -59,6 +60,7 @@ class App(tk.Tk):
 
     # ------------------------------------------------------------------ giao diện quản trị
     def show_main(self):
+        apply_theme(self)                                     # ô chọn / bảng cùng một kiểu ở mọi trang quản trị
         self._clear()
         self.minsize(1100, 640)
         role = "Quản trị viên" if self.user["VaiTro"] == "admin" else "Nhân viên"
@@ -79,7 +81,7 @@ class App(tk.Tk):
         self.page = MENU[index][2](self.content, self.user)
         self.page.pack(fill="both", expand=True)
 
-    def goto(self, name, action=None, keyword=None, flt=None):
+    def goto(self, name, action=None, keyword=None, flt=None, tab=None):
         """Chuyển sang trang `name` (dashboard, sinhvien, phong, hopdong, hoadon, ...) - dùng cho nút ở Trang chủ.
         keyword: điền sẵn ô tìm kiếm; flt: chọn sẵn bộ lọc; action: tên phương thức chạy sau khi mở (vd. on_add)."""
         idx = next((i for i, m in enumerate(MENU) if m[4] == name), None)
@@ -87,6 +89,8 @@ class App(tk.Tk):
             return
         self.open(idx)
         page = self.page
+        if tab and hasattr(page, "set_tab"):
+            page.set_tab(tab)
         if keyword and hasattr(page, "kw"):
             page.kw.set(keyword)
             (page.apply if hasattr(page, "apply") else page.refresh)()
